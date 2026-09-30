@@ -4,9 +4,9 @@ import type { ExtensionAPI, ExtensionContext, ExtensionUIDialogOptions, ToolCall
 
 import extension from "../index.ts";
 
-export function codexModel(id = "codex-auto-review"): Model<"openai-codex-responses"> {
+export function codexModel(id = "codex-auto-review"): Model<"openai-responses"> {
   return {
-    id, name: id, api: "openai-codex-responses", provider: "openai-codex",
+    id, name: id, api: "openai-responses", provider: "openai",
     baseUrl: "https://example.invalid",
     reasoning: true, input: ["text"],
     cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
@@ -18,8 +18,8 @@ export function message(text = '{"outcome":"allow"}', overrides: Partial<Assista
   return {
     role: "assistant",
     content: [{ type: "text", text }],
-    api: "openai-codex-responses",
-    provider: "openai-codex",
+    api: "openai-responses",
+    provider: "openai",
     model: "codex-auto-review",
     stopReason: "stop",
     timestamp: Date.now(),

@@ -4,9 +4,11 @@ import { resolveReviewModel, reviewToolCall } from "../src/review.ts";
 import { codexModel, createContext, deferred, deny, message, request } from "./helpers.ts";
 
 describe("model resolution", () => {
-  test("uses a registered Codex review model unchanged", () => {
+  test("looks up the review model on the current OpenAI provider", () => {
     const h = createContext();
     expect(resolveReviewModel(h.ctx.modelRegistry)).toBe(h.model);
+    expect(h.find).toHaveBeenCalledWith("openai", "codex-auto-review");
+    expect(h.getAll).not.toHaveBeenCalled();
   });
 
   test("synthesizes only the review alias and does not mutate the template", () => {
@@ -16,7 +18,7 @@ describe("model resolution", () => {
     h.find.mockReturnValue(undefined);
     h.getAll.mockReturnValue([template]);
     const resolved = resolveReviewModel(h.ctx.modelRegistry);
-    expect(resolved).toMatchObject({ id: "codex-auto-review", api: "openai-codex-responses", baseUrl: template.baseUrl });
+    expect(resolved).toMatchObject({ id: "codex-auto-review", provider: "openai", api: "openai-responses", baseUrl: template.baseUrl });
     expect(resolved?.thinkingLevelMap).toBeUndefined();
     expect(template.id).toBe("gpt-codex");
     expect(template.thinkingLevelMap).toEqual({ low: null });
@@ -27,8 +29,30 @@ describe("model resolution", () => {
     h.find.mockReturnValue(undefined);
     h.getAll.mockReturnValue([{ ...h.model, provider: "other" }]);
     expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
-    h.find.mockReturnValue({ ...h.model, api: "openai-responses" });
+    h.find.mockReturnValue({ ...h.model, api: "openai-completions" });
     expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
+  });
+
+  test("ignores legacy Codex entries, even when listed before OpenAI", () => {
+    const h = createContext();
+    const legacy = { ...h.model, provider: "openai-codex", api: "openai-codex-responses" as const };
+    h.find.mockReturnValue(undefined);
+    h.getAll.mockReturnValue([legacy]);
+    expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
+
+    const current = codexModel("gpt-6.1-sol");
+    h.getAll.mockReturnValue([legacy, current]);
+    expect(resolveReviewModel(h.ctx.modelRegistry)).toMatchObject({
+      id: "codex-auto-review", provider: "openai", api: "openai-responses",
+    });
+    expect(h.find.mock.calls.every(([provider]) => provider === "openai")).toBe(true);
+  });
+
+  test("rejects a legacy API override on the openai provider", () => {
+    const h = createContext();
+    h.find.mockReturnValue({ ...h.model, api: "openai-codex-responses" });
+    expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
+    expect(h.getAll).not.toHaveBeenCalled();
   });
 });
 
@@ -37,15 +61,17 @@ describe("Codex review", () => {
     const h = createContext();
     expect((await reviewToolCall(request, h.ctx)).decision).toBe("allow");
     const [model, context, options] = h.complete.mock.calls[0]!;
-    expect(model.id).toBe("codex-auto-review");
+    expect(model).toMatchObject({ id: "codex-auto-review", provider: "openai", api: "openai-responses" });
     expect(context.systemPrompt).toContain("untrusted data");
     expect(context.messages).toHaveLength(1);
     expect(context.messages[0]?.content).toContain(JSON.stringify(request));
     expect(context.tools).toBeUndefined();
     expect(options).toMatchObject({
       maxRetries: 0, timeoutMs: 20_000, reasoningEffort: "low",
-      reasoningSummary: "concise", textVerbosity: "low", toolChoice: "none", transport: "sse",
+      reasoningSummary: "concise", samplingParams: { text: { verbosity: "low" } },
+      toolChoice: "none", transport: "sse",
     });
+    expect(options).not.toHaveProperty("textVerbosity");
     expect(options?.signal).toBeInstanceOf(AbortSignal);
     expect(options).not.toHaveProperty("apiKey");
   });
@@ -93,6 +119,9 @@ describe("Codex review", () => {
     const result = await reviewToolCall(request, h.ctx);
     expect(result.decision).toBe("require-human");
     expect(result.reason).not.toContain("SECRET_ERROR");
+    expect(result.reason).toContain("/login openai (Sign in with ChatGPT)");
+    expect(result.reason).not.toContain("openai-codex");
+    expect(h.complete).toHaveBeenCalledTimes(1);
   });
 
   test("does not send unsafe evidence or call an unavailable model", async () => {

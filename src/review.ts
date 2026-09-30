@@ -4,7 +4,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { parseReviewResponse, REVIEW_SYSTEM_PROMPT } from "./contract.ts";
 import { serializeEvidence, type ReviewRequest } from "./evidence.ts";
 
-export const REVIEW_PROVIDER = "openai-codex";
+export const REVIEW_PROVIDER = "openai";
 export const REVIEW_MODEL = "codex-auto-review";
 export const DEFAULT_TIMEOUT_MS = 20_000;
 
@@ -16,18 +16,18 @@ export interface ReviewResult {
 }
 
 type ReviewRegistry = Pick<ExtensionContext["modelRegistry"], "find" | "getAll">;
-type CodexModel = Model<"openai-codex-responses">;
+type OpenAIModel = Model<"openai-responses">;
 
-function isCodexModel(model: Model<Api> | undefined): model is CodexModel {
-  return model?.provider === REVIEW_PROVIDER && model.api === "openai-codex-responses";
+function isOpenAIModel(model: Model<Api> | undefined): model is OpenAIModel {
+  return model?.provider === REVIEW_PROVIDER && model.api === "openai-responses";
 }
 
-export function resolveReviewModel(registry: ReviewRegistry): CodexModel | undefined {
+export function resolveReviewModel(registry: ReviewRegistry): OpenAIModel | undefined {
   const registered = registry.find(REVIEW_PROVIDER, REVIEW_MODEL);
-  if (registered) return isCodexModel(registered) ? registered : undefined;
+  if (registered) return isOpenAIModel(registered) ? registered : undefined;
 
-  // Reuse Pi's configured transport/auth, without changing the active model or registry.
-  const template = registry.getAll().find(isCodexModel);
+  // Pi 0.99 uses openai for both ChatGPT sign-in and API-key auth; never fall back to legacy Codex.
+  const template = registry.getAll().find(isOpenAIModel);
   if (!template) return undefined;
   return {
     ...template,
@@ -87,7 +87,7 @@ export async function reviewToolCall(
 
   try {
     const model = resolveReviewModel(ctx.modelRegistry);
-    if (!model) return fallback("A compatible openai-codex review model is unavailable.");
+    if (!model) return fallback("A compatible openai/openai-responses review model is unavailable.");
 
     const signals = [ctx.signal, options.signal].filter((signal): signal is AbortSignal => signal !== undefined);
     const signal = signals.length ? AbortSignal.any(signals) : undefined;
@@ -109,7 +109,7 @@ export async function reviewToolCall(
           transport: "sse",
           reasoningEffort: "low",
           reasoningSummary: "concise",
-          textVerbosity: "low",
+          samplingParams: { text: { verbosity: "low" } },
           toolChoice: "none",
         },
       ),
@@ -137,6 +137,6 @@ export async function reviewToolCall(
     }
   } catch {
     // Provider errors can echo request data or credentials; do not forward raw errors.
-    return fallback("Codex review failed, was cancelled, or timed out. Check /login openai-codex and model availability.");
+    return fallback("Codex review failed, was cancelled, or timed out. Check /login openai (Sign in with ChatGPT) and model availability.");
   }
 }

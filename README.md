@@ -27,19 +27,32 @@ tool_call
 
 ## 前提
 
-- Pi。開発・型検証対象は `@earendil-works/pi-coding-agent@0.99.1` です。
-- Pi の `openai-codex` プロバイダーで使用できる認証。
-- 認証先で `codex-auto-review` が利用できること。
+- Pi **v0.99.1 以降を推奨**。開発・型検証対象は `@earendil-works/pi-coding-agent@0.99.1` です。
+- Pi の `openai` プロバイダーで使用できる認証。
+- 認証先の OpenAI Responses API で `codex-auto-review` が利用できること。
 
-Pi 内で必要に応じて以下を実行してください。
+Pi 内で以下を実行し、**Sign in with ChatGPT** を選択してください。
 
 ```text
-/login openai-codex
+/login openai
 ```
 
-呼び出しには `ctx.modelRegistry.complete()` を使用し、認証やトークン更新は Pi に任せます。独自に `auth.json` を読み取ることはありません。Pi 0.99.1 では `openai-codex` は legacy プロバイダーです。この実装では `openai` の認証への自動切り替えは行いません。
+### Pi v0.99.0 の認証変更
 
-モデル一覧に `codex-auto-review` がなければ、既存の `openai-codex-responses` モデルの接続設定を使って、この ID へのリクエストを試します。これは**モデルが利用可能であることを保証しません**。未対応、権限不足、未認証の場合はユーザー確認へ移り、別モデルへのフォールバックはしません。
+[v0.99.0 のリリースノート](https://github.com/earendil-works/pi/releases/tag/v0.99.0)で、旧 `openai-codex` プロバイダーは **OpenAI Codex (legacy)** となり、`openai` プロバイダーの **Sign in with ChatGPT** が後継になりました。
+
+この拡張も次の構成を使用します。
+
+- provider: `openai`
+- API: `openai-responses`
+- model: `codex-auto-review`
+- 標準エンドポイント: `https://api.openai.com/v1`（Pi の設定で上書き可能）
+
+呼び出しには `ctx.modelRegistry.complete()` を使用し、認証やトークン更新は Pi に任せます。独自に `auth.json` を読み取ったり、旧 `openai-codex` の認証を転用したりすることはありません。旧プロバイダーでのみログイン済みの場合は、`/login openai` で改めて認証してください。`openai` が API キーで構成されていればその認証が使用され、API の課金・利用制限に従います。
+
+v0.99.0 の bundled release には OpenAI ログイン時の `openai-chatgpt.js` 読み込み不具合があり、[v0.99.1](https://github.com/earendil-works/pi/releases/tag/v0.99.1) で修正されています。このため v0.99.0 へのダウングレードではなく、v0.99.1 以降の利用を推奨します。
+
+モデル一覧に `codex-auto-review` がなければ、既存の `openai/openai-responses` モデルの接続設定を使って、この ID へのリクエストを試します。これは**モデルが新経路で利用可能であることを保証しません**。未対応、権限不足、未認証の場合はユーザー確認へ移り、旧 `openai-codex` や別モデルへのフォールバックはしません。
 
 ## 試す
 

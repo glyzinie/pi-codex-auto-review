@@ -1,0 +1,34 @@
+{
+  "name": "@glyzinie/pi-codex-auto-review",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Lightweight Codex auto-review for Pi tool_call hooks.",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "codex",
+    "auto-review"
+  ],
+  "pi": {
+    "extensions": [
+      "./index.ts"
+    ]
+  },
+  "scripts": {
+    "test": "bun test",
+    "typecheck": "tsc --noEmit",
+    "check": "bun run typecheck && bun test"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "devDependencies": {
+    "@earendil-works/pi-ai": "0.99.1",
+    "@earendil-works/pi-coding-agent": "0.99.1",
+    "@types/bun": "^1.4.0",
+    "@types/node": "^24.13.3",
+    "typescript": "^6.0.2"
+  }
+}

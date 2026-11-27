@@ -131,7 +131,7 @@ describe("tool_call hook", () => {
     expect(h.complete).toHaveBeenCalledTimes(2);
   });
 
-  test("serializes confirmations for parallel tool calls", async () => {
+  test("serializes confirmations for overlapping nested tool calls", async () => {
     const h = createContext(true);
     h.complete.mockResolvedValue(message(deny));
     const firstDialog = deferred<boolean>();
@@ -139,8 +139,9 @@ describe("tool_call hook", () => {
     h.confirm.mockImplementationOnce(async () => { shown.resolve(); return firstDialog.promise; });
     h.confirm.mockResolvedValueOnce(false);
     const ext = createExtension();
-    const first = ext.call(h.ctx);
-    const second = ext.call(h.ctx, { ...toolEvent(), toolCallId: "call-2" });
+    const nested = { ...toolEvent(), parentToolCallId: "parent" };
+    const first = ext.call(h.ctx, { ...nested, toolCallId: "parent/1" });
+    const second = ext.call(h.ctx, { ...nested, toolCallId: "parent/2" });
     await shown.promise;
     expect(h.complete).toHaveBeenCalledTimes(2);
     expect(h.confirm).toHaveBeenCalledTimes(1);

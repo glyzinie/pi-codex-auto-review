@@ -91,7 +91,7 @@ export default function codexAutoReview(pi: ExtensionAPI): void {
     if (result.decision === "allow") return undefined;
     if (!ctx.hasUI) return block(result.reason + " No UI is available for confirmation.");
 
-    // Pi can run sibling tool calls in parallel; never overlap approval dialogs.
+    // Nested tool calls can overlap even though Pi preflights top-level siblings in order.
     const confirmation = confirmations.then(async () => {
       if (signal.aborted) return block("Cancelled.");
       try {

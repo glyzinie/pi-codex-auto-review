@@ -8,6 +8,8 @@ export const REVIEW_PROVIDER = "openai";
 export const REVIEW_MODEL = "codex-auto-review";
 export const DEFAULT_TIMEOUT_MS = 20_000;
 
+const REQUEST_FAILURE = "OpenAI review failed, was cancelled, or timed out. Check /login openai and access to codex-auto-review.";
+
 export interface ReviewResult {
   decision: "allow" | "require-human";
   reason: string;
@@ -15,27 +17,35 @@ export interface ReviewResult {
   evidence?: string;
 }
 
-type ReviewRegistry = Pick<ExtensionContext["modelRegistry"], "find" | "getAll">;
+type ReviewRegistry = Pick<ExtensionContext["modelRegistry"], "getProvider">;
 type OpenAIModel = Model<"openai-responses">;
 
-function isOpenAIModel(model: Model<Api> | undefined): model is OpenAIModel {
-  return model?.provider === REVIEW_PROVIDER && model.api === "openai-responses";
+function isOpenAIModel(model: Model<Api>): model is OpenAIModel {
+  return model.provider === REVIEW_PROVIDER && model.api === "openai-responses";
 }
 
 export function resolveReviewModel(registry: ReviewRegistry): OpenAIModel | undefined {
-  const registered = registry.find(REVIEW_PROVIDER, REVIEW_MODEL);
+  const provider = registry.getProvider(REVIEW_PROVIDER);
+  if (!provider) return undefined;
+
+  const models = provider.getModels();
+  const registered = models.find((model) => model.id === REVIEW_MODEL);
   if (registered) return isOpenAIModel(registered) ? registered : undefined;
 
-  // Pi 0.99 uses openai for both ChatGPT sign-in and API-key auth; never fall back to legacy Codex.
-  const template = registry.getAll().find(isOpenAIModel);
-  if (!template) return undefined;
+  // An unlisted model uses the provider endpoint, never another model's overrides.
+  if (!provider.baseUrl || !models.some(isOpenAIModel)) return undefined;
   return {
-    ...template,
     id: REVIEW_MODEL,
     name: "Codex Auto Review",
+    provider: REVIEW_PROVIDER,
+    api: "openai-responses",
+    baseUrl: provider.baseUrl,
     reasoning: true,
     input: ["text"],
-    thinkingLevelMap: undefined,
+    // Pi's metadata defaults for custom models without published limits or pricing.
+    contextWindow: 128_000,
+    maxTokens: 16_384,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
   };
 }
 
@@ -116,6 +126,8 @@ export async function reviewToolCall(
       timeoutMs,
       signal,
     );
+    if (message.stopReason === "error") return fallback(REQUEST_FAILURE);
+    if (message.stopReason === "aborted") return fallback("Codex review was cancelled or timed out.");
     if (message.stopReason !== "stop" || message.content.some((block) => block.type === "toolCall")) {
       return fallback("Codex review did not finish with a text-only decision.");
     }
@@ -137,6 +149,6 @@ export async function reviewToolCall(
     }
   } catch {
     // Provider errors can echo request data or credentials; do not forward raw errors.
-    return fallback("Codex review failed, was cancelled, or timed out. Check /login openai (Sign in with ChatGPT) and model availability.");
+    return fallback(REQUEST_FAILURE);
   }
 }

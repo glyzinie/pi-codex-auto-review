@@ -45,16 +45,15 @@ async function providerContext(authType: "oauth" | "api_key", response: () => Re
     return response();
   });
   const h = createContext();
-  h.find.mockImplementation((provider, id) => models.getModel(provider, id));
-  h.getAll.mockImplementation(() => [...models.getModels()]);
+  h.getProvider.mockImplementation((id) => models.getProvider(id));
   h.complete.mockImplementation((model, context, options) => models.complete(model, context, {
     ...options, fetch: fetchMock as unknown as typeof fetch,
   }));
   return { ...h, captured };
 }
 
-describe("Pi 0.99 OpenAI provider integration (mock HTTP)", () => {
-  test.each(["oauth", "api_key"] as const)("sends %s auth through OpenAI Responses, not legacy Codex", async (authType) => {
+describe("OpenAI Responses provider integration (mock HTTP)", () => {
+  test.each(["oauth", "api_key"] as const)("uses %s auth for openai/codex-auto-review", async (authType) => {
     const h = await providerContext(authType, reviewResponse);
     expect((await reviewToolCall(request, h.ctx)).decision).toBe("allow");
     expect(h.captured).toHaveLength(1);
@@ -72,14 +71,18 @@ describe("Pi 0.99 OpenAI provider integration (mock HTTP)", () => {
     expect(payload).not.toHaveProperty("tools");
     expect(payload).not.toHaveProperty("textVerbosity");
     expect(payload).not.toHaveProperty("max_output_tokens");
-    expect(h.find).toHaveBeenCalledWith("openai", "codex-auto-review");
+    expect(h.getProvider.mock.calls).toEqual([["openai"]]);
   });
 
-  test("requires human review if the new endpoint does not offer codex-auto-review", async () => {
+  test("reports an unavailable model without leaking the provider error or retrying", async () => {
     const h = await providerContext("oauth", () => Response.json({
-      error: { message: "Model unavailable", type: "invalid_request_error", code: "model_not_found" },
+      error: { message: "PRIVATE_PROVIDER_DETAIL", type: "invalid_request_error", code: "model_not_found" },
     }, { status: 404 }));
-    expect((await reviewToolCall(request, h.ctx)).decision).toBe("require-human");
+    const result = await reviewToolCall(request, h.ctx);
+    expect(result.decision).toBe("require-human");
+    expect(result.reason).toContain("/login openai");
+    expect(result.reason).toContain("codex-auto-review");
+    expect(result.reason).not.toContain("PRIVATE_PROVIDER_DETAIL");
     expect(h.complete).toHaveBeenCalledTimes(1);
     expect(h.captured).toHaveLength(1);
     expect(h.captured[0]?.url).toBe("https://api.openai.com/v1/responses");

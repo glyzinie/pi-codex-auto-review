@@ -1,5 +1,5 @@
 import { mock } from "bun:test";
-import type { Api, AssistantMessage, Context, Model, ModelsApiStreamOptions } from "@earendil-works/pi-ai";
+import type { Api, AssistantMessage, Context, Model, ModelsApiStreamOptions, Provider } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext, ExtensionUIDialogOptions, ToolCallEvent, ToolCallEventResult } from "@earendil-works/pi-coding-agent";
 
 import extension from "../index.ts";
@@ -34,16 +34,17 @@ export function message(text = '{"outcome":"allow"}', overrides: Partial<Assista
 export function createContext(hasUI = false) {
   const model = codexModel();
   const complete = mock(async (_model: Model<Api>, _context: Context, _options?: ModelsApiStreamOptions<Api>) => message());
-  const find = mock((_provider: string, _id: string): Model<Api> | undefined => model);
-  const getAll = mock((): Model<Api>[] => [model]);
+  const getModels = mock((): Model<Api>[] => [model]);
+  const getProvider = mock((id: string): Pick<Provider, "baseUrl" | "getModels"> | undefined =>
+    id === "openai" ? { baseUrl: model.baseUrl, getModels } : undefined);
   const confirm = mock(async (_title: string, _message: string, _options?: ExtensionUIDialogOptions) => false);
   const setStatus = mock((_key: string, _text: string | undefined) => {});
   const ctx = {
     hasUI, cwd: "/workspace", mode: hasUI ? "tui" : "print", signal: undefined,
-    modelRegistry: { find, getAll, complete },
+    modelRegistry: { getProvider, complete },
     ui: { confirm, setStatus },
   } as unknown as ExtensionContext;
-  return { ctx, model, complete, find, getAll, confirm, setStatus };
+  return { ctx, model, complete, getProvider, getModels, confirm, setStatus };
 }
 
 export function toolEvent(toolName = "bash", input: Record<string, unknown> = { command: "git status --short" }): ToolCallEvent {

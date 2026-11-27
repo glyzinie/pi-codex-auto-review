@@ -4,55 +4,56 @@ import { resolveReviewModel, reviewToolCall } from "../src/review.ts";
 import { codexModel, createContext, deferred, deny, message, request } from "./helpers.ts";
 
 describe("model resolution", () => {
-  test("looks up the review model on the current OpenAI provider", () => {
+  test("prefers the explicitly registered OpenAI Responses review model", () => {
     const h = createContext();
-    expect(resolveReviewModel(h.ctx.modelRegistry)).toBe(h.model);
-    expect(h.find).toHaveBeenCalledWith("openai", "codex-auto-review");
-    expect(h.getAll).not.toHaveBeenCalled();
+    const registered = { ...h.model, baseUrl: "https://review.example.invalid/v1" };
+    h.getModels.mockReturnValue([codexModel("another-model"), registered]);
+    expect(resolveReviewModel(h.ctx.modelRegistry)).toBe(registered);
+    expect(h.getProvider.mock.calls).toEqual([["openai"]]);
   });
 
-  test("synthesizes only the review alias and does not mutate the template", () => {
+  test("uses the provider endpoint, not another model's settings, for an unlisted review ID", () => {
     const h = createContext();
-    const template = codexModel("gpt-codex");
-    template.thinkingLevelMap = { low: null };
-    h.find.mockReturnValue(undefined);
-    h.getAll.mockReturnValue([template]);
+    h.getModels.mockReturnValue([{
+      ...codexModel("another-model"),
+      baseUrl: "https://other-model.example.invalid/v1",
+      headers: { "x-model": "other" },
+      thinkingLevelMap: { low: null },
+      samplingParams: { temperature: 0.8 },
+      samplingParamsByThinkingLevel: { low: { temperature: 0.5 } },
+      compat: { supportsMidConvoEffort: true },
+    }]);
     const resolved = resolveReviewModel(h.ctx.modelRegistry);
-    expect(resolved).toMatchObject({ id: "codex-auto-review", provider: "openai", api: "openai-responses", baseUrl: template.baseUrl });
-    expect(resolved?.thinkingLevelMap).toBeUndefined();
-    expect(template.id).toBe("gpt-codex");
-    expect(template.thinkingLevelMap).toEqual({ low: null });
-  });
-
-  test("does not fall back to another model/provider/API", () => {
-    const h = createContext();
-    h.find.mockReturnValue(undefined);
-    h.getAll.mockReturnValue([{ ...h.model, provider: "other" }]);
-    expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
-    h.find.mockReturnValue({ ...h.model, api: "openai-completions" });
-    expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
-  });
-
-  test("ignores legacy Codex entries, even when listed before OpenAI", () => {
-    const h = createContext();
-    const legacy = { ...h.model, provider: "openai-codex", api: "openai-codex-responses" as const };
-    h.find.mockReturnValue(undefined);
-    h.getAll.mockReturnValue([legacy]);
-    expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
-
-    const current = codexModel("gpt-6.1-sol");
-    h.getAll.mockReturnValue([legacy, current]);
-    expect(resolveReviewModel(h.ctx.modelRegistry)).toMatchObject({
+    expect(resolved).toMatchObject({
       id: "codex-auto-review", provider: "openai", api: "openai-responses",
+      baseUrl: h.model.baseUrl, reasoning: true, input: ["text"],
     });
-    expect(h.find.mock.calls.every(([provider]) => provider === "openai")).toBe(true);
+    for (const key of ["headers", "thinkingLevelMap", "samplingParams", "samplingParamsByThinkingLevel", "compat"]) {
+      expect(resolved).not.toHaveProperty(key);
+    }
+    expect(h.getProvider.mock.calls).toEqual([["openai"]]);
   });
 
-  test("rejects a legacy API override on the openai provider", () => {
+  test("does not try another provider if openai is absent", () => {
     const h = createContext();
-    h.find.mockReturnValue({ ...h.model, api: "openai-codex-responses" });
+    h.getProvider.mockReturnValue(undefined);
     expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
-    expect(h.getAll).not.toHaveBeenCalled();
+    expect(h.getProvider.mock.calls).toEqual([["openai"]]);
+  });
+
+  test("does not replace an incompatible explicit registration", () => {
+    const h = createContext();
+    h.getModels.mockReturnValue([codexModel("another-model"), { ...h.model, api: "openai-completions" }]);
+    expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
+  });
+
+  test("requires a compatible provider endpoint for an unlisted review ID", () => {
+    const h = createContext();
+    const other = codexModel("another-model");
+    h.getModels.mockReturnValue([{ ...other, api: "openai-completions" }]);
+    expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
+    h.getProvider.mockReturnValue({ getModels: () => [other] });
+    expect(resolveReviewModel(h.ctx.modelRegistry)).toBeUndefined();
   });
 });
 
@@ -119,8 +120,7 @@ describe("Codex review", () => {
     const result = await reviewToolCall(request, h.ctx);
     expect(result.decision).toBe("require-human");
     expect(result.reason).not.toContain("SECRET_ERROR");
-    expect(result.reason).toContain("/login openai (Sign in with ChatGPT)");
-    expect(result.reason).not.toContain("openai-codex");
+    expect(result.reason).toContain("/login openai");
     expect(h.complete).toHaveBeenCalledTimes(1);
   });
 
@@ -130,8 +130,7 @@ describe("Codex review", () => {
     expect(unsafe.decision).toBe("require-human");
     expect(unsafe.evidence).toBeUndefined();
     expect(h.complete).not.toHaveBeenCalled();
-    h.find.mockReturnValue(undefined);
-    h.getAll.mockReturnValue([]);
+    h.getModels.mockReturnValue([]);
     expect((await reviewToolCall(request, h.ctx)).decision).toBe("require-human");
     expect(h.complete).not.toHaveBeenCalled();
   });
